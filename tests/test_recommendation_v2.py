@@ -1,3 +1,4 @@
+import csv
 from pathlib import Path
 import tempfile
 import unittest
@@ -34,10 +35,20 @@ class PreferenceRankingTests(unittest.TestCase):
         worst = candidate(11, "A last", genres=["Horror"], directors=["Disliked"])
         ranked = RecommendationEngine.rank([worst, best], profile)
         self.assertEqual([r.movie.id for r in ranked], [10, 11])
-        self.assertGreater(ranked[0].score, 0)
-        self.assertLess(ranked[1].score, 0)
-        self.assertTrue(any("1 liked, 1 rewatched" in r for r in ranked[0].reasons))
-        self.assertTrue(any("5.00/5" in r for r in ranked[0].reasons))
+        self.assertEqual(ranked[0].score, 161.428571)
+        self.assertEqual(ranked[1].score, -71.904762)
+        self.assertEqual(ranked[0].reasons, [
+            "Director +90.00: Favorite: 5.00/5 across 1 rated, 1 liked, 1 rewatched, 1 watched",
+            "Genre +60.00: Drama: 5.00/5 across 1 rated, 1 liked, 1 rewatched, 1 watched",
+            "Decade +11.43: 1990s: 3.00/5 across 2 rated, 1 liked, 1 rewatched, 1 watched",
+        ])
+        # Characterization: decade evidence is shared by both films in the
+        # decade, so it remains positive even for the otherwise disliked film.
+        self.assertEqual(ranked[1].reasons, [
+            "Director -50.00: Disliked: 1.00/5 across 1 rated, 0 liked, 0 rewatched, 0 watched",
+            "Genre -33.33: Horror: 1.00/5 across 1 rated, 0 liked, 0 rewatched, 0 watched",
+            "Decade +11.43: 1990s: 3.00/5 across 2 rated, 1 liked, 1 rewatched, 1 watched",
+        ])
         self.assertEqual(profile.watched_canonical_ids, {1})
 
     def test_duplicate_metadata_and_many_rewatches_do_not_multiply_affinity(self):
@@ -65,6 +76,29 @@ class PreferenceRankingTests(unittest.TestCase):
         self.assertTrue(all(r.score == 0 for r in ranked))
         self.assertIn("neutral", ranked[0].reasons[0])
         self.assertEqual(ranked, RecommendationEngine.rank(list(reversed(movies)), profile))
+
+    def test_neutral_ties_break_by_title_then_year_then_canonical_id(self):
+        profile = PersonalPreferenceProfile()
+        movies = [
+            candidate(4, "Same", 2000),
+            candidate(3, "Same", 1990),
+            candidate(2, "Same", 1990),
+            candidate(1, "Earlier", 2100),
+        ]
+        ranked = RecommendationEngine.rank(movies, profile)
+        self.assertEqual([item.movie.id for item in ranked], [1, 2, 3, 4])
+        self.assertTrue(all(item.reasons == ["No supported personal preference signal; neutral score"]
+                            for item in ranked))
+
+    def test_invalid_ratings_do_not_create_preference_evidence(self):
+        profile = PersonalPreferenceProfile(snapshot(
+            [AnalyticsMovie(1, 1990, 1, 5.1, False)],
+            genres=[(1, "Drama")], directors=[(1, "Director")],
+        ))
+        score, reasons = profile.score(candidate(2, "Candidate", genres=["Drama"], directors=["Director"]))
+        self.assertEqual(profile.features, {})
+        self.assertEqual(score, 0)
+        self.assertEqual(reasons, ["No supported personal preference signal; neutral score"])
 
     def test_small_samples_are_shrunk_and_unrated_watches_are_weak(self):
         single = PersonalPreferenceProfile(snapshot([AnalyticsMovie(1, 1990, None, None, True)]))
@@ -200,3 +234,12 @@ class PrimeFilterTests(unittest.TestCase):
             self.assertEqual(search_movie("Film", 1990, "test"), 1)
             client.return_value.get_json.return_value = {"results": [candidate_data, dict(candidate_data, id=2)]}
             self.assertIsNone(search_movie("Film", 1990, "test"))
+
+
+class CanonicalReferenceDatasetTests(unittest.TestCase):
+    def test_reference_dataset_contains_exactly_1524_canonical_movies(self):
+        path = Path(__file__).resolve().parents[1] / "movies.csv"
+        with path.open(newline="", encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(len(rows), 1524)
+        self.assertTrue(all(row["title"] and row["link"] for row in rows))
