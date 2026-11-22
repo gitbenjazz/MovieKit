@@ -31,6 +31,15 @@ class AnalyticsVerifiedActor:
 
 
 @dataclass(frozen=True)
+class AnalyticsVerifiedDirector:
+    """One director from a complete TMDb universal identity."""
+
+    movie_id: int
+    tmdb_person_id: int
+    name: str
+
+
+@dataclass(frozen=True)
 class AnalyticsSnapshot:
     username: str
     movies: tuple[AnalyticsMovie, ...]
@@ -40,6 +49,7 @@ class AnalyticsSnapshot:
     canonical_total: int
     actors: tuple[tuple[int, str], ...] = ()
     verified_actors: tuple[AnalyticsVerifiedActor, ...] = ()
+    verified_directors: tuple[AnalyticsVerifiedDirector, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -11,6 +11,7 @@ from .personal_analytics_models import (
     AnalyticsMovie,
     AnalyticsSnapshot,
     AnalyticsVerifiedActor,
+    AnalyticsVerifiedDirector,
     AnalyticsWatch,
 )
 
@@ -76,6 +77,7 @@ class PersonalAnalyticsRepository:
                 (account_id,),
             ).fetchall()
             verified_actors = []
+            verified_directors = []
             # Older databases remain readable until the next explicit initialization.
             metadata_columns = {
                 row[1] for row in connection.execute("PRAGMA table_info(personal_movie_metadata)")
@@ -121,8 +123,8 @@ class PersonalAnalyticsRepository:
                     genres.extend((row[0], row[1]) for row in identity_genres)
                     directors.extend((row[0], row[1]) for row in identity_credits if row[2] == 'director')
                     actors.extend((row[0], row[1]) for row in identity_credits if row[2] == 'actor')
-                    verified_actor_rows = connection.execute(
-                        """SELECT p.id, people.tmdb_person_id, people.name, credits.billing_order
+                    verified_credit_rows = connection.execute(
+                        """SELECT p.id, people.tmdb_person_id, people.name, credits.role, credits.billing_order
                            FROM personal_movies p
                            JOIN personal_movie_metadata m ON m.personal_movie_id = p.id
                            JOIN film_identities identities ON identities.id = m.identity_id
@@ -130,15 +132,18 @@ class PersonalAnalyticsRepository:
                            JOIN identity_credits credits ON credits.identity_id = identities.id
                            JOIN identity_people people ON people.id = credits.person_id
                            WHERE p.account_id = ? AND m.status = 'complete'
-                             AND credits.role = 'actor'
+                             AND credits.role IN ('director', 'actor')
                            ORDER BY p.id,
+                             CASE credits.role WHEN 'director' THEN 0 ELSE 1 END,
                              CASE WHEN credits.billing_order IS NULL THEN 1 ELSE 0 END,
                              credits.billing_order, people.tmdb_person_id""",
                         (account_id,),
                     ).fetchall()
                     top_cast = defaultdict(list)
-                    for row in verified_actor_rows:
-                        if len(top_cast[row[0]]) < 10:
+                    for row in verified_credit_rows:
+                        if row[3] == "director":
+                            verified_directors.append(AnalyticsVerifiedDirector(row[0], row[1], row[2]))
+                        elif len(top_cast[row[0]]) < 10:
                             top_cast[row[0]].append(AnalyticsVerifiedActor(row[0], row[1], row[2]))
                     verified_actors = [actor for movie_id in sorted(top_cast)
                                        for actor in top_cast[movie_id]]
@@ -151,4 +156,5 @@ class PersonalAnalyticsRepository:
             tuple(sorted(set((r[0], r[1]) for r in directors))), total,
             tuple(sorted(set((r[0], r[1]) for r in actors))),
             tuple(verified_actors),
+            tuple(verified_directors),
         )

@@ -33,12 +33,50 @@ class ActorAffinity:
         return f"{self.name} (TMDb {self.tmdb_person_id}): {self.evidence.describe()}"
 
 
+@dataclass(frozen=True)
+class DirectorAffinity:
+    """Rating-backed affinity for one verified TMDb director identity."""
+
+    tmdb_person_id: int
+    name: str
+    evidence: PreferenceEvidence
+
+    def describe(self):
+        return f"{self.name} (TMDb {self.tmdb_person_id}): {self.evidence.describe()}"
+
+
+@dataclass(frozen=True)
+class DirectorActorCollaborationAffinity:
+    """Residual preference for a verified TMDb director/actor pairing.
+
+    ``residual_affinity`` is the regularized pair affinity less the mean of
+    the individual verified director and actor affinities. It expresses only
+    evidence not already attributable to those people separately.
+    """
+
+    director_tmdb_person_id: int
+    actor_tmdb_person_id: int
+    director_name: str
+    actor_name: str
+    evidence: PreferenceEvidence
+    residual_affinity: float
+
+    def describe(self):
+        return (f"{self.director_name} (TMDb {self.director_tmdb_person_id}) + "
+                f"{self.actor_name} (TMDb {self.actor_tmdb_person_id}): "
+                f"residual {self.residual_affinity:+.6f}; {self.evidence.describe()}")
+
+
 class PersonalPreferenceProfile:
     def __init__(self, snapshot=None):
         self.username = snapshot.username if snapshot else None
         self.features = {}
         self.actor_affinities = ()
         self._actor_affinities_by_id = {}
+        self.director_affinities = ()
+        self._director_affinities_by_id = {}
+        self.collaboration_affinities = ()
+        self._collaboration_affinities_by_ids = {}
         self.watched_canonical_ids = set()
         if snapshot is None:
             return
@@ -74,18 +112,34 @@ class PersonalPreferenceProfile:
                 sum(scores) / len(scores) if scores else None, liked, repeats, seen,
                 signal / (len(ids) + 5))
         self._set_actor_affinities(snapshot.verified_actors, movies, watched, ratings, rewatched, baseline)
+        self._set_director_affinities(snapshot.verified_directors, movies, watched, ratings, rewatched, baseline)
+        self._set_collaboration_affinities(
+            snapshot.verified_directors, snapshot.verified_actors,
+            movies, watched, ratings, rewatched, baseline,
+        )
 
     def _set_actor_affinities(self, actors, movies, watched, ratings, rewatched, baseline):
+        affinities = self._person_affinities(actors, movies, watched, ratings, rewatched, baseline, ActorAffinity)
+        self.actor_affinities = tuple(affinities)
+        self._actor_affinities_by_id = {affinity.tmdb_person_id: affinity for affinity in affinities}
+
+    def _set_director_affinities(self, directors, movies, watched, ratings, rewatched, baseline):
+        affinities = self._person_affinities(directors, movies, watched, ratings, rewatched, baseline, DirectorAffinity)
+        self.director_affinities = tuple(affinities)
+        self._director_affinities_by_id = {affinity.tmdb_person_id: affinity for affinity in affinities}
+
+    @staticmethod
+    def _person_affinities(people, movies, watched, ratings, rewatched, baseline, affinity_type):
         groups = defaultdict(set)
         names = {}
-        for actor in actors:
-            if (not isinstance(actor.tmdb_person_id, int) or isinstance(actor.tmdb_person_id, bool)
-                    or actor.tmdb_person_id < 1 or actor.movie_id not in movies):
+        for person in people:
+            if (not isinstance(person.tmdb_person_id, int) or isinstance(person.tmdb_person_id, bool)
+                    or person.tmdb_person_id < 1 or person.movie_id not in movies):
                 continue
-            groups[actor.tmdb_person_id].add(actor.movie_id)
-            if isinstance(actor.name, str) and actor.name.strip():
-                names[actor.tmdb_person_id] = min(
-                    names.get(actor.tmdb_person_id, actor.name.strip()), actor.name.strip(), key=str.casefold,
+            groups[person.tmdb_person_id].add(person.movie_id)
+            if isinstance(person.name, str) and person.name.strip():
+                names[person.tmdb_person_id] = min(
+                    names.get(person.tmdb_person_id, person.name.strip()), person.name.strip(), key=str.casefold,
                 )
         affinities = []
         for person_id in sorted(groups):
@@ -93,19 +147,12 @@ class PersonalPreferenceProfile:
                    if movie_id in watched or movie_id in ratings or movies[movie_id].liked}
             if not ids:
                 continue
-            scores = [ratings[movie_id] for movie_id in ids if movie_id in ratings]
-            liked = sum(movies[movie_id].liked for movie_id in ids)
-            repeats = len(ids & rewatched)
-            seen = len(ids & watched)
-            signal = (sum((rating - baseline) / 2 for rating in scores)
-                      + .5 * liked + .25 * repeats + .05 * seen)
-            affinities.append(ActorAffinity(
+            evidence = PersonalPreferenceProfile._evidence(ids, movies, watched, ratings, rewatched, baseline)
+            affinities.append(affinity_type(
                 person_id, names.get(person_id, f"TMDb person {person_id}"),
-                PreferenceEvidence(len(ids), len(scores), sum(scores) / len(scores) if scores else None,
-                                   liked, repeats, seen, signal / (len(ids) + 5)),
+                evidence,
             ))
-        self.actor_affinities = tuple(affinities)
-        self._actor_affinities_by_id = {affinity.tmdb_person_id: affinity for affinity in affinities}
+        return tuple(affinities)
 
     def actor_affinity(self, tmdb_person_id: int) -> ActorAffinity | None:
         """Return one verified actor affinity; names are never used as identity keys."""
@@ -126,6 +173,91 @@ class PersonalPreferenceProfile:
     def actor_explanations(self, tmdb_person_ids) -> tuple[str, ...]:
         """Stable, human-readable evidence for future actor-based recommendation reasons."""
         return tuple(affinity.describe() for affinity in self.actor_affinities_for(tmdb_person_ids))
+
+    def director_affinity(self, tmdb_person_id: int) -> DirectorAffinity | None:
+        """Return one verified director affinity; names are never identity keys."""
+        return self._director_affinities_by_id.get(tmdb_person_id)
+
+    def _set_collaboration_affinities(self, directors, actors, movies, watched, ratings, rewatched, baseline):
+        director_names, directors_by_movie = self._people_by_movie(directors, movies)
+        actor_names, actors_by_movie = self._people_by_movie(actors, movies)
+        pairs = defaultdict(set)
+        for movie_id in sorted(set(directors_by_movie) & set(actors_by_movie)):
+            for director_id in directors_by_movie[movie_id]:
+                for actor_id in actors_by_movie[movie_id]:
+                    pairs[(director_id, actor_id)].add(movie_id)
+        collaborations = []
+        for key in sorted(pairs):
+            director_id, actor_id = key
+            ids = {movie_id for movie_id in pairs[key]
+                   if movie_id in watched or movie_id in ratings or movies[movie_id].liked}
+            if not ids:
+                continue
+            director = self.director_affinity(director_id)
+            actor = self.actor_affinity(actor_id)
+            if director is None or actor is None:
+                continue
+            evidence = self._evidence(ids, movies, watched, ratings, rewatched, baseline)
+            residual = evidence.affinity - (director.evidence.affinity + actor.evidence.affinity) / 2
+            collaborations.append(DirectorActorCollaborationAffinity(
+                director_id, actor_id, director_names.get(director_id, f"TMDb person {director_id}"),
+                actor_names.get(actor_id, f"TMDb person {actor_id}"), evidence, residual,
+            ))
+        self.collaboration_affinities = tuple(collaborations)
+        self._collaboration_affinities_by_ids = {
+            (affinity.director_tmdb_person_id, affinity.actor_tmdb_person_id): affinity
+            for affinity in collaborations
+        }
+
+    @staticmethod
+    def _people_by_movie(people, movies):
+        names = {}
+        grouped = defaultdict(set)
+        for person in people:
+            if (not isinstance(person.tmdb_person_id, int) or isinstance(person.tmdb_person_id, bool)
+                    or person.tmdb_person_id < 1 or person.movie_id not in movies):
+                continue
+            grouped[person.movie_id].add(person.tmdb_person_id)
+            if isinstance(person.name, str) and person.name.strip():
+                names[person.tmdb_person_id] = min(
+                    names.get(person.tmdb_person_id, person.name.strip()), person.name.strip(), key=str.casefold,
+                )
+        return names, grouped
+
+    @staticmethod
+    def _evidence(ids, movies, watched, ratings, rewatched, baseline):
+        scores = [ratings[movie_id] for movie_id in ids if movie_id in ratings]
+        liked = sum(movies[movie_id].liked for movie_id in ids)
+        repeats = len(ids & rewatched)
+        seen = len(ids & watched)
+        signal = (sum((rating - baseline) / 2 for rating in scores)
+                  + .5 * liked + .25 * repeats + .05 * seen)
+        return PreferenceEvidence(len(ids), len(scores), sum(scores) / len(scores) if scores else None,
+                                  liked, repeats, seen, signal / (len(ids) + 5))
+
+    def collaboration_affinity(self, director_tmdb_person_id: int, actor_tmdb_person_id: int):
+        """Look up an exact verified pair; neither name nor missing IDs are inferred."""
+        return self._collaboration_affinities_by_ids.get((director_tmdb_person_id, actor_tmdb_person_id))
+
+    def collaboration_affinities_for(self, director_tmdb_person_ids, actor_tmdb_person_ids):
+        """Return known unique pairs in deterministic director/actor billing order."""
+        seen = set()
+        result = []
+        for director_id in director_tmdb_person_ids:
+            for actor_id in actor_tmdb_person_ids:
+                key = (director_id, actor_id)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if (affinity := self.collaboration_affinity(*key)) is not None:
+                    result.append(affinity)
+        return tuple(result)
+
+    def collaboration_explanations(self, director_tmdb_person_ids, actor_tmdb_person_ids):
+        """Stable residual-collaboration explanations for future v2 scoring."""
+        return tuple(affinity.describe() for affinity in self.collaboration_affinities_for(
+            director_tmdb_person_ids, actor_tmdb_person_ids,
+        ))
 
     def score(self, movie):
         reasons = []
