@@ -21,10 +21,24 @@ class PreferenceEvidence:
         return f"{rating}, {self.liked} liked, {self.rewatched} rewatched, {self.watched} watched"
 
 
+@dataclass(frozen=True)
+class ActorAffinity:
+    """Rating-backed affinity for one verified TMDb actor identity."""
+
+    tmdb_person_id: int
+    name: str
+    evidence: PreferenceEvidence
+
+    def describe(self):
+        return f"{self.name} (TMDb {self.tmdb_person_id}): {self.evidence.describe()}"
+
+
 class PersonalPreferenceProfile:
     def __init__(self, snapshot=None):
         self.username = snapshot.username if snapshot else None
         self.features = {}
+        self.actor_affinities = ()
+        self._actor_affinities_by_id = {}
         self.watched_canonical_ids = set()
         if snapshot is None:
             return
@@ -59,6 +73,59 @@ class PersonalPreferenceProfile:
             self.features[key] = PreferenceEvidence(len(ids), len(scores),
                 sum(scores) / len(scores) if scores else None, liked, repeats, seen,
                 signal / (len(ids) + 5))
+        self._set_actor_affinities(snapshot.verified_actors, movies, watched, ratings, rewatched, baseline)
+
+    def _set_actor_affinities(self, actors, movies, watched, ratings, rewatched, baseline):
+        groups = defaultdict(set)
+        names = {}
+        for actor in actors:
+            if (not isinstance(actor.tmdb_person_id, int) or isinstance(actor.tmdb_person_id, bool)
+                    or actor.tmdb_person_id < 1 or actor.movie_id not in movies):
+                continue
+            groups[actor.tmdb_person_id].add(actor.movie_id)
+            if isinstance(actor.name, str) and actor.name.strip():
+                names[actor.tmdb_person_id] = min(
+                    names.get(actor.tmdb_person_id, actor.name.strip()), actor.name.strip(), key=str.casefold,
+                )
+        affinities = []
+        for person_id in sorted(groups):
+            ids = {movie_id for movie_id in groups[person_id]
+                   if movie_id in watched or movie_id in ratings or movies[movie_id].liked}
+            if not ids:
+                continue
+            scores = [ratings[movie_id] for movie_id in ids if movie_id in ratings]
+            liked = sum(movies[movie_id].liked for movie_id in ids)
+            repeats = len(ids & rewatched)
+            seen = len(ids & watched)
+            signal = (sum((rating - baseline) / 2 for rating in scores)
+                      + .5 * liked + .25 * repeats + .05 * seen)
+            affinities.append(ActorAffinity(
+                person_id, names.get(person_id, f"TMDb person {person_id}"),
+                PreferenceEvidence(len(ids), len(scores), sum(scores) / len(scores) if scores else None,
+                                   liked, repeats, seen, signal / (len(ids) + 5)),
+            ))
+        self.actor_affinities = tuple(affinities)
+        self._actor_affinities_by_id = {affinity.tmdb_person_id: affinity for affinity in affinities}
+
+    def actor_affinity(self, tmdb_person_id: int) -> ActorAffinity | None:
+        """Return one verified actor affinity; names are never used as identity keys."""
+        return self._actor_affinities_by_id.get(tmdb_person_id)
+
+    def actor_affinities_for(self, tmdb_person_ids) -> tuple[ActorAffinity, ...]:
+        """Return unique known affinities in candidate billing order for future v2 scoring."""
+        seen = set()
+        result = []
+        for person_id in tmdb_person_ids:
+            if person_id in seen:
+                continue
+            seen.add(person_id)
+            if (affinity := self.actor_affinity(person_id)) is not None:
+                result.append(affinity)
+        return tuple(result)
+
+    def actor_explanations(self, tmdb_person_ids) -> tuple[str, ...]:
+        """Stable, human-readable evidence for future actor-based recommendation reasons."""
+        return tuple(affinity.describe() for affinity in self.actor_affinities_for(tmdb_person_ids))
 
     def score(self, movie):
         reasons = []
