@@ -109,7 +109,8 @@ class PersonalAnalyticsRepository:
                            JOIN personal_movie_metadata m ON m.personal_movie_id = p.id
                            JOIN identity_genres ig ON ig.identity_id = m.identity_id
                            JOIN genres g ON g.id = ig.genre_id
-                           WHERE p.account_id = ? AND m.status = 'complete'""",
+                           WHERE p.account_id = ? AND m.status = 'complete'
+                             AND m.source_title = p.title AND m.source_year IS p.year""",
                         (account_id,),
                     ).fetchall()
                     identity_credits = connection.execute(
@@ -117,7 +118,8 @@ class PersonalAnalyticsRepository:
                            JOIN personal_movie_metadata m ON m.personal_movie_id = p.id
                            JOIN identity_credits credits ON credits.identity_id = m.identity_id
                            JOIN identity_people people ON people.id = credits.person_id
-                           WHERE p.account_id = ? AND m.status = 'complete'""",
+                           WHERE p.account_id = ? AND m.status = 'complete'
+                             AND m.source_title = p.title AND m.source_year IS p.year""",
                         (account_id,),
                     ).fetchall()
                     genres.extend((row[0], row[1]) for row in identity_genres)
@@ -132,6 +134,7 @@ class PersonalAnalyticsRepository:
                            JOIN identity_credits credits ON credits.identity_id = identities.id
                            JOIN identity_people people ON people.id = credits.person_id
                            WHERE p.account_id = ? AND m.status = 'complete'
+                             AND m.source_title = p.title AND m.source_year IS p.year
                              AND credits.role IN ('director', 'actor')
                            ORDER BY p.id,
                              CASE credits.role WHEN 'director' THEN 0 ELSE 1 END,

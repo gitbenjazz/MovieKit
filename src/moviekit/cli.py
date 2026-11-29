@@ -68,6 +68,36 @@ def sync_metadata(_args: Optional[argparse.Namespace] = None) -> int:
     return 1 if result.failed else 0
 
 
+def canonical_universal(args: argparse.Namespace) -> int:
+    """Inspect or enrich canonical universal metadata."""
+    from collections import Counter
+    from .canonical_universal_enrichment import CanonicalUniversalEnrichment
+
+    service = CanonicalUniversalEnrichment(args.database)
+    try:
+        if args.status:
+            rows = service.status(args.movie_id)
+            if args.movie_id is not None and not rows:
+                raise ValueError('canonical movie not found')
+            counts = Counter(service.classification(row) for row in rows)
+            print('Canonical universal status: ' + ', '.join(f'{key}={counts[key]}' for key in
+                  ('complete', 'pending', 'failed', 'conflict', 'missing_tmdb')))
+            for row in rows:
+                if row['category'] or service.classification(row) == 'conflict':
+                    print(f"{row['id']}: {row['title']} ({row['year']}) "
+                          f"{service.classification(row)} {row['category'] or ''} {row['message'] or ''}")
+            return 0
+        def progress(row, status):
+            print(f"{row['id']}: {row['title']} ({row['year']}): {status}", flush=True)
+        result = service.enrich(limit=args.limit, movie_id=args.movie_id, retry_failed=args.retry_failed,
+                                dry_run=args.dry_run, progress=progress)
+        print('Canonical universal: ' + ', '.join(f'{key}={value}' for key, value in result.items()))
+        return 1 if result['failed'] else 0
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        print(f'Canonical universal enrichment failed: {exc}', file=sys.stderr)
+        return 1
+
+
 def sync_availability(_args: Optional[argparse.Namespace] = None) -> int:
     """Synchronize streaming availability for all local movies."""
     from .application import SyncAvailability
@@ -906,6 +936,15 @@ def build_parser() -> argparse.ArgumentParser:
     metadata_sync_parser = metadata_subparsers.add_parser("sync")
     metadata_sync_parser.add_argument("title")
     metadata_sync_parser.set_defaults(func=metadata_sync)
+
+    universal_parser = metadata_subparsers.add_parser('canonical-universal', help='Inspect or enrich canonical TMDb identities')
+    universal_parser.add_argument('--database', default='movies.db', help='SQLite database path')
+    universal_parser.add_argument('--status', action='store_true', help='Read-only offline status')
+    universal_parser.add_argument('--movie-id', type=_positive_int, help='Target a canonical movie ID')
+    universal_parser.add_argument('--limit', type=_positive_int, help='Maximum attempts')
+    universal_parser.add_argument('--retry-failed', action='store_true', help='Retry failed records only')
+    universal_parser.add_argument('--dry-run', action='store_true', help='Query TMDb without saving')
+    universal_parser.set_defaults(func=canonical_universal)
 
     personal_parser = subparsers.add_parser("personal", help="Import and inspect a personal Letterboxd library")
     personal_commands = personal_parser.add_subparsers(dest="personal_command", required=True)

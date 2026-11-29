@@ -34,6 +34,27 @@ recommendations.
 - `moviekit sync availability` runs streaming availability synchronization across the local library.
 - `moviekit sync all` runs bulk metadata synchronization followed by bulk availability synchronization.
 
+## Canonical universal metadata
+
+Canonical universal identities can be enriched separately from legacy metadata:
+
+```bash
+moviekit metadata canonical-universal --status
+moviekit metadata canonical-universal --movie-id 123 --status
+moviekit metadata canonical-universal --limit 50 --dry-run
+moviekit metadata canonical-universal --limit 50
+moviekit metadata canonical-universal --movie-id 123
+moviekit metadata canonical-universal --limit 50 --retry-failed
+```
+
+`--database PATH` selects a database (default `movies.db`). Status is offline and read-only.
+Dry runs may make TMDb requests but save nothing. Normal batches use existing TMDb IDs;
+films without an ID and conflicting identities are left for review. Completed identities
+are skipped, failures are persisted and retried only with `--retry-failed`. A TMDb API
+failure stops the batch; successful films remain saved. Each normal batch can be repeated
+to resume. Enrichment requires `TMDB_API_KEY` and network access. Strict title/year checks
+may require manual review for legitimate alternative titles or inconsistent release dates.
+
 ## Common Commands
 
 ```bash
