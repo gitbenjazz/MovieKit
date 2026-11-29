@@ -7,7 +7,8 @@ import sqlite3
 
 from .metadata_service import MetadataSyncService
 from .personal_metadata_service import PersonalMetadataService
-from .tmdb_client import TMDbAPIError, TMDbClient
+from .tmdb_client import (TMDbAPIError, TMDbAuthenticationError, TMDbClient, TMDbNotFoundError,
+                          TMDbRateLimitError, TMDbServerError, TMDbTransportError)
 
 
 class CanonicalUniversalEnrichment:
@@ -72,15 +73,25 @@ class CanonicalUniversalEnrichment:
                 if not dry_run:
                     self._save(row, details)
             except (TMDbAPIError, ValueError) as exc:
-                category = 'tmdb_api' if isinstance(exc, TMDbAPIError) else 'identity_or_metadata'
+                category = ('tmdb_not_found' if isinstance(exc, TMDbNotFoundError) else
+                            'tmdb_authentication' if isinstance(exc, TMDbAuthenticationError) else
+                            'tmdb_rate_limit' if isinstance(exc, TMDbRateLimitError) else
+                            'tmdb_server' if isinstance(exc, TMDbServerError) else
+                            'tmdb_transport' if isinstance(exc, TMDbTransportError) else
+                            'tmdb_api' if isinstance(exc, TMDbAPIError) else 'identity_or_metadata')
                 # Diagnostics use controlled messages and cannot contain API credentials.
-                message = 'TMDb request failed' if category == 'tmdb_api' else str(exc)
+                message = 'TMDb request failed' if isinstance(exc, TMDbAPIError) else str(exc)
+                if isinstance(exc, TMDbAPIError):
+                    if exc.status_code is not None:
+                        message += f' (HTTP {exc.status_code})'
+                    if exc.retry_after is not None:
+                        message += f' Retry-After: {exc.retry_after}'
                 if not dry_run:
                     self._record_failure(row, category, message)
                 result['failed'] += 1
                 if progress:
                     progress(row, f'failed [{category}]: {message}')
-                if category == 'tmdb_api':
+                if isinstance(exc, TMDbAPIError) and not isinstance(exc, TMDbNotFoundError):
                     break
                 continue
             result['enriched'] += 1

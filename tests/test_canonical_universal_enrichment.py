@@ -13,7 +13,8 @@ from moviekit.models import MovieRecord
 from moviekit.personal_analytics_repository import PersonalAnalyticsRepository
 from moviekit.personal_library_models import AccountRecord, PersonalMovieRecord
 from moviekit.personal_metadata_repository import PersonalMetadataRepository
-from moviekit.tmdb_client import TMDbAPIError
+from moviekit.tmdb_client import (TMDbAPIError, TMDbNotFoundError, TMDbRateLimitError,
+                                  TMDbAuthenticationError, TMDbServerError, TMDbTransportError)
 from moviekit.universal_identity_repository import UniversalIdentityRepository
 
 
@@ -54,6 +55,26 @@ class CanonicalUniversalTests(unittest.TestCase):
         self.assertEqual(self.service.enrich(limit=2)['enriched'], 1)
         self.assertEqual(self.service.enrich(retry_failed=True)['enriched'], 1)
         self.assertIsNone(self.service.status()[0]['category'])
+
+    def test_film_404_is_persisted_and_later_film_enriched(self):
+        self.client.get_json.side_effect = [TMDbNotFoundError('hidden', status_code=404), details(2, 'Beta')]
+        result = self.service.enrich(limit=2)
+        self.assertEqual((result['processed'], result['enriched'], result['failed']), (2, 1, 1))
+        failed = self.service.status()[0]
+        self.assertEqual((failed['category'], failed['message']), ('tmdb_not_found', 'TMDb request failed (HTTP 404)'))
+        self.assertEqual(self.service.enrich()['processed'], 0)
+
+    def test_systemic_errors_stop_before_next_film(self):
+        for error, category in ((TMDbAuthenticationError('secret', status_code=401), 'tmdb_authentication'),
+                                (TMDbRateLimitError('secret', status_code=429, retry_after='60'), 'tmdb_rate_limit'),
+                                (TMDbServerError('secret', status_code=503), 'tmdb_server'),
+                                (TMDbTransportError('secret'), 'tmdb_transport')):
+            with self.subTest(category=category):
+                self.client.get_json.side_effect = [error, details(2, 'Beta')]
+                result = self.service.enrich(limit=2, dry_run=True)
+                self.assertEqual((result['processed'], result['failed'], result['remaining']), (1, 1, 1))
+                self.assertEqual(self.client.get_json.call_count, 1)
+                self.client.reset_mock()
 
     def test_wrong_title_or_identity_is_not_saved(self):
         self.client.get_json.return_value = details(1, 'Wrong')
