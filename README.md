@@ -15,7 +15,8 @@ MovieKit Phase 1 manages the canonical Letterboxd 1001 movie library imported fr
 Personal Library synchronization is available separately through `moviekit personal sync`.
 It imports account-owned films and activity into Schema v3 personal tables, including
 films outside the canonical list, without broadening `movies` or changing Phase 1
-recommendations.
+watched imports. Personal activity can contribute to recommendation ranking and
+watched exclusions.
 
 ## What's New in v0.2
 
@@ -50,8 +51,10 @@ moviekit metadata canonical-universal --limit 50 --retry-failed
 `--database PATH` selects a database (default `movies.db`). Status is offline and read-only.
 Dry runs may make TMDb requests but save nothing. Normal batches use existing TMDb IDs;
 films without an ID and conflicting identities are left for review. Completed identities
-are skipped, failures are persisted and retried only with `--retry-failed`. A TMDb API
-failure stops the batch; successful films remain saved. Each normal batch can be repeated
+are skipped, failures are persisted and retried only with `--retry-failed`. A confirmed
+film-specific HTTP 404 is recorded and the batch continues; authentication, rate-limit,
+server, transport and unclassified TMDb failures stop the batch. Successful films remain
+saved. Each normal batch can be repeated
 to resume. Enrichment requires `TMDB_API_KEY` and network access. Strict title/year checks
 may require manual review for legitimate alternative titles or inconsistent release dates.
 
@@ -179,8 +182,9 @@ and canonical progress. Missing dates and metadata are shown explicitly.
   watches. Undated watched-state placeholders do not count as logged repeats.
 - Highest-rated genres/directors use current **personal** ratings, with sample
   sizes shown. Favorites are ranked by film likes, not by public TMDb scores.
-- Genre/director metadata currently comes only from linked canonical films. The
-  command shows coverage; it does not fetch missing metadata or infer it from titles.
+- Genre/director metadata can come from linked canonical films or previously
+  enriched personal identities. The command shows coverage; it does not fetch
+  missing metadata or infer it from titles.
 - Canonical progress counts distinct canonical IDs linked to this account's watched
   films, against the actual canonical collection size. It does not mix in Phase 1
   `watched` or another account's history.
@@ -240,7 +244,23 @@ recommendations; availability is checked once per distinct stored TMDb ID.
 TMDb/JustWatch availability is an estimate and should be confirmed on Prime.
 The offline benchmark used one temporal split with only 11 calibration positives
 and incomplete historical metadata; it did not establish that experimental v2
-outperforms v1. Its selected weights were not adopted as defaults.
+outperforms v1. In one local run, NDCG@20 was 0.2418 for v1 and 0.1793 for
+full v2. These illustrative aggregate results are not a general quality claim;
+the selected calibration weights were not adopted as defaults. Reproduce an
+offline evaluation against your own library with:
+
+```bash
+.venv/bin/python -m moviekit.recommendation_benchmark --database movies.db \
+  --username your-letterboxd-username --calibration-start 2024-01-01 \
+  --test-start 2025-01-01 --test-end 2026-11-29
+```
+
+Remaining limitations include unresolved and potentially conflicting identities,
+missing TMDb IDs, incomplete credits, and the lack of historical metadata snapshots.
+Canonical enrichment requires human review when strict title/year checks fail; it
+does not resolve films without known TMDb IDs. Comparison can issue many availability
+requests and is not an offline benchmark. Recommendation scores are not availability
+guarantees and should not be treated as evidence that unseen films are dislikes.
 
 See [ranking details and limitations](docs/RECOMMENDATIONS.md). The separate
 `tonight` command retains its existing behavior.

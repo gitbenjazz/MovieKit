@@ -2,6 +2,34 @@
 
 All notable changes to MovieKit are documented here.
 
+## v0.5.0
+
+### Added
+
+- Experimental `v2-actors` and `v2` recommendation engines with verified TMDb
+  actor and director–actor collaboration signals, plus engine comparison.
+- Read-only batch candidate loading and a deterministic offline temporal
+  benchmark with separate calibration and evaluation.
+- Resumable canonical universal metadata enrichment with offline status,
+  bounded batches, identity checks and persistent failure diagnostics.
+
+### Changed
+
+- `v1` remains the default recommendation engine. Experimental engines use
+  existing actor and collaboration weights; missing verified metadata is neutral.
+- TMDb failures distinguish authentication, not-found, rate-limit, server and
+  transport errors. A film-specific 404 is recorded without blocking later films.
+- Stale personal title/year metadata is excluded from identity credit lookups.
+
+### Limitations
+
+- TMDb availability and credits may be incomplete or stale; experimental modes
+  skip candidates without a stored TMDb ID. The 2013 collection requires a
+  user-supplied CSV and unresolved entries do not expand the canonical catalog.
+- Offline benchmark results depend on a small temporal holdout and current,
+  rather than historically snapshotted, metadata. They do not establish that
+  v2 outperforms v1.
+
 ## v0.4.0
 
 ### Added
