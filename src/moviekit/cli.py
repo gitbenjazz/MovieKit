@@ -151,7 +151,9 @@ def recommend(_args: Optional[argparse.Namespace] = None) -> int:
     from .tmdb_client import TMDbAPIError
 
     try:
-        prime_movies = RecommendTopMovies().execute(
+        engine = getattr(_args, 'engine', 'v1')
+        compare = getattr(_args, 'compare_engines', False)
+        options = dict(
             limit=10,
             verbose=True,
             from_year=getattr(_args, "from_year", None),
@@ -159,6 +161,11 @@ def recommend(_args: Optional[argparse.Namespace] = None) -> int:
             username=getattr(_args, "username", None),
             collection=getattr(_args, "collection", None),
         )
+        if engine == 'v1' and not compare:
+            prime_movies = RecommendTopMovies().execute(**options)
+        else:
+            print(f'Experimental recommendation engines: selected={engine}; comparison={compare}')
+            prime_movies = RecommendTopMovies().execute_experimental(engine=engine, compare=compare, **options)
     except (InvalidYearRange, RecommendationAccountError, CollectionNotFoundError, ValueError) as exc:
         print(f"moviekit recommend: error: {exc}", file=sys.stderr)
         return 2
@@ -177,6 +184,12 @@ def recommend(_args: Optional[argparse.Namespace] = None) -> int:
         print(f"  {recommendation.provider}")
         for reason in recommendation.reasons:
             print(f"  - {reason}")
+        if getattr(recommendation, 'comparisons', ()):
+            baseline_rank = dict(recommendation.comparisons)['v1'].rank
+            for name, score in recommendation.comparisons:
+                change = baseline_rank - score.rank
+                print(f'  {name}: rank={score.rank} change={change:+d} score={score.score:+.2f} '
+                      f'actor={score.actor:+.2f} collaboration={score.collaboration:+.2f}')
 
     return 0
 
@@ -886,6 +899,10 @@ def build_parser() -> argparse.ArgumentParser:
     recommend_parser.add_argument("--username", help="Personal account (automatic when only one exists)")
     recommend_parser.add_argument("--collection", choices=("letterboxd-1001", "1001-2013", "intersection", "all"),
                                   help="Curated collection selector")
+    recommend_parser.add_argument('--engine', choices=('v1', 'v2-actors', 'v2'), default='v1',
+                                  help='Recommendation engine (v2 variants are experimental)')
+    recommend_parser.add_argument('--compare-engines', action='store_true',
+                                  help='Compare all engines on the same available films (experimental; more API calls)')
     recommend_parser.set_defaults(func=recommend)
 
     collections_parser = subparsers.add_parser("collections", help="Import and inspect curated collections")

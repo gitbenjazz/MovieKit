@@ -96,6 +96,31 @@ class RecommendWorkflowTests(unittest.TestCase):
         self.prime.side_effect = [False, True, False, True]
         self.assertEqual(self.recommend(), [self.titles[1], self.titles[3]])
 
+    def test_explicit_v1_matches_default_cli_exactly(self):
+        self.assertEqual(self.run_cli(['recommend']), self.run_cli(['recommend', '--engine', 'v1']))
+
+    def test_experimental_comparison_checks_common_pool_once_and_respects_year(self):
+        with closing(sqlite3.connect(self.db.database_path)) as connection, connection:
+            connection.execute('UPDATE movies SET tmdb_id=id')
+        self.prime.side_effect = lambda tmdb_id, key: tmdb_id != 2
+        code, output, error = self.run_cli(['recommend', '--engine', 'v2', '--compare-engines',
+                                            '--from-year', '1970', '--to-year', '1999'])
+        self.assertEqual((code, error), (0, ''))
+        self.assertIn('Experimental recommendation engines', output)
+        self.assertIn('v1: rank=', output)
+        self.assertIn('v2-actors: rank=', output)
+        self.assertIn('v2: rank=', output)
+        self.assertIn('actor=+0.00 collaboration=+0.00', output)
+        self.assertEqual(self.prime.call_count, 2)
+        self.search.assert_not_called()
+
+    def test_experimental_modes_do_not_resolve_missing_tmdb_ids(self):
+        code, output, error = self.run_cli(['recommend', '--engine', 'v2-actors'])
+        self.assertEqual((code, error), (0, ''))
+        self.assertIn('No eligible Prime Video US recommendations found', output)
+        self.prime.assert_not_called()
+        self.search.assert_not_called()
+
     def test_cli_unknown_account_is_actionable_and_does_not_call_tmdb(self):
         code, stdout, stderr = self.run_cli(["recommend", "--username", "missing"])
         self.assertEqual(code, 2)

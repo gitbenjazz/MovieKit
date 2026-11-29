@@ -85,6 +85,12 @@ class RecommendTopMovies:
             collection=collection,
         )
 
+    def execute_experimental(self, **options):
+        from ..config import load_config
+        from ..recommendation_experimental import recommend_experimental
+
+        return recommend_experimental(database_path=load_config().database_path, **options)
+
 
 class SyncLibrary:
     def __init__(self, sync_service=None):

@@ -210,6 +210,10 @@ See [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md) for schema, repository, a
 .venv/bin/moviekit personal sync --username your-letterboxd-username --source /path/to/extracted-letterboxd-export
 .venv/bin/moviekit recommend --username your-letterboxd-username
 .venv/bin/moviekit recommend --username your-letterboxd-username --from-year 1970 --to-year 1999
+.venv/bin/moviekit recommend --engine v1
+.venv/bin/moviekit recommend --engine v2-actors --username your-letterboxd-username
+.venv/bin/moviekit recommend --engine v2 --from-year 1970 --to-year 1999
+.venv/bin/moviekit recommend --engine v2 --compare-engines --username your-letterboxd-username
 ```
 
 A single imported account is selected automatically; multiple accounts require
@@ -218,6 +222,25 @@ personal evidence behind it. Ratings relative to your average, likes, rewatches,
 and weaker watch signals contribute to director, genre, and decade affinities.
 Missing genre/director metadata leaves only an explicitly labeled era signal;
 films with equal scores sort by title, year, and canonical ID.
+
+The default `v1` engine is unchanged. `v2-actors` and `v2` are experimental:
+they add verified TMDb actor affinity (weight 0.75); `v2` also adds the
+director–actor collaboration residual (weight 0.50). Missing verified credits
+are neutral. The experimental path skips films without a stored TMDb ID; it
+does not search for or save missing IDs. The legacy v1 path retains its existing
+availability lookup behavior.
+
+`--compare-engines` is experimental and ranks the same eligible Prime US
+subscription films with all three engines. The displayed top ten follows the
+selected engine and shows each engine's score, available-film rank, signed
+actor and collaboration contributions, and rank change versus v1 (positive
+means a higher position). Comparison checks the complete candidate pool, so it
+can take substantially longer and make more TMDb requests than normal top-ten
+recommendations; availability is checked once per distinct stored TMDb ID.
+TMDb/JustWatch availability is an estimate and should be confirmed on Prime.
+The offline benchmark used one temporal split with only 11 calibration positives
+and incomplete historical metadata; it did not establish that experimental v2
+outperforms v1. Its selected weights were not adopted as defaults.
 
 See [ranking details and limitations](docs/RECOMMENDATIONS.md). The separate
 `tonight` command retains its existing behavior.
